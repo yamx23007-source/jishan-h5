@@ -60,3 +60,16 @@
 .rec-flt .kw button[aria-pressed="true"],.rx-v button[aria-pressed="true"]{background:var(--pri);border-color:var(--pri);color:var(--on-pri)}
 .rx .rx-v button{background:var(--soft)}
 .rx .rx-v button[aria-pressed="true"]{background:var(--pri);color:var(--on-pri)}
+
+/* 修剪分步示意 */
+.xj svg{color:var(--ink2)}
+.xj-t{font-size:11px;fill:currentColor}
+.xj-r{fill:#b33a2b}
+.xj-c{font-size:11px;fill:#5a3f2c}
+.xj .xs{display:none}
+#wsv[data-step="0"] .xs0,#wsv[data-step="1"] .xs1,#wsv[data-step="2"] .xs2,#wsv[data-step="3"] .xs3,#wsv[data-step="4"] .xs4{display:inline}
+#wsv[data-step="0"] .xj-leaf,#wsv[data-step="4"] .xj-lext,#wsv[data-step="4"] .xj-lleaf{display:none}
+.xj .xcut{animation:xjp 1.6s ease-in-out infinite}
+@keyframes xjp{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.xj .xcut{animation:none}}
+.ws-photo img{transition:opacity .25s}
