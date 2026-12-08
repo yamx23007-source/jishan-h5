@@ -1,0 +1,1287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>稷山板枣 · 实景拉丝 AR</title>
+<style>
+  :root {
+    --bg: #0c1316;
+    --ink: #f3f1ec;
+    --muted: rgba(243, 241, 236, 0.56);
+    --faint: rgba(243, 241, 236, 0.14);
+    --gold: #c9a461;
+    --gold-soft: rgba(201, 164, 97, 0.28);
+    --glass: rgba(12, 19, 22, 0.58);
+    --serif: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif CN", Georgia, serif;
+    --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    height: 100dvh;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    touch-action: none;
+  }
+
+  /* 全屏舞台 */
+  #stage {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    background: radial-gradient(circle at 50% 48%, #162429 0%, #0b1215 72%, #070c0e 100%);
+  }
+
+  /* 实景摄像头底层 */
+  #camera-video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0;
+    transition: opacity 0.45s ease;
+    z-index: 1;
+  }
+  #camera-video.active { opacity: 1; }
+  #camera-video.mirror { transform: scaleX(-1); }
+
+  /* 原始素材视频（隐藏，作为 WebGL 纹理源） */
+  #source-video {
+    position: fixed;
+    width: 2px;
+    height: 2px;
+    opacity: 0.001;
+    pointer-events: none;
+    z-index: -1;
+  }
+
+  /* WebGL 渲染画布 */
+  #gl-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 2;
+    cursor: grab;
+    transition: transform 0.12s ease-out;
+  }
+  #gl-canvas:active { cursor: grabbing; }
+
+  /* 首帧静态占位图（视频就绪前无缝衔接） */
+  #poster-fallback {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    z-index: 2;
+    pointer-events: none;
+    transition: opacity 0.35s ease;
+  }
+  #poster-fallback.hidden { opacity: 0; }
+
+  /* 顶栏：极简博物志风格 */
+  header {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 20;
+    padding: calc(14px + var(--safe-top)) 18px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: linear-gradient(to bottom, rgba(8, 13, 15, 0.72) 0%, rgba(8, 13, 15, 0) 100%);
+    pointer-events: none;
+  }
+  header > * { pointer-events: auto; }
+
+  .brand {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .brand h1 {
+    font-family: var(--serif);
+    font-size: 16px;
+    font-weight: 500;
+    letter-spacing: 0.14em;
+    color: var(--ink);
+  }
+  .brand span {
+    font-size: 10px;
+    letter-spacing: 0.18em;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+
+  .top-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .pill-btn {
+    appearance: none;
+    border: 0.5px solid var(--faint);
+    background: var(--glass);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    color: var(--ink);
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    padding: 7px 13px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    transition: all 0.25s ease;
+  }
+  .pill-btn:active { transform: scale(0.96); }
+  .pill-btn.active {
+    background: var(--ink);
+    color: #0b1114;
+    border-color: var(--ink);
+  }
+  .pill-btn.gold-active {
+    border-color: var(--gold);
+    color: var(--gold);
+    background: rgba(201, 164, 97, 0.12);
+  }
+  .icon-btn {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  /* AR 专属浮动模式条 */
+  #ar-toolbar {
+    position: fixed;
+    top: calc(64px + var(--safe-top));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 20;
+    display: none;
+    width: max-content;
+    align-items: center;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 999px;
+    background: var(--glass);
+    border: 0.5px solid var(--faint);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+  #ar-toolbar.visible { display: flex; }
+
+  .seg-btn {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    padding: 6px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.2s ease;
+  }
+  .seg-btn.active {
+    background: rgba(243, 241, 236, 0.16);
+    color: var(--ink);
+  }
+
+  /* 引导手势提示（首次交互后自动淡出） */
+  #drag-hint {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, 96px);
+    z-index: 15;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: rgba(10, 16, 19, 0.52);
+    border: 0.5px solid rgba(255, 255, 255, 0.14);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    font-size: 12px;
+    letter-spacing: 0.1em;
+    color: rgba(243, 241, 236, 0.86);
+    pointer-events: none;
+    transition: opacity 0.6s ease, transform 0.6s ease;
+  }
+  #drag-hint.hidden {
+    opacity: 0;
+    transform: translate(-50%, 108px);
+  }
+  .hint-arrows {
+    color: var(--gold);
+    animation: nudge 1.8s ease-in-out infinite;
+  }
+  @keyframes nudge {
+    0%, 100% { opacity: 0.45; transform: scaleX(0.92); }
+    50% { opacity: 1; transform: scaleX(1.08); }
+  }
+
+  /* 底部极细物理刻度与控制区 */
+  footer {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    padding: 18px 20px calc(18px + var(--safe-bottom));
+    background: linear-gradient(to top, rgba(7, 12, 14, 0.86) 0%, rgba(7, 12, 14, 0.35) 68%, rgba(7, 12, 14, 0) 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    pointer-events: none;
+  }
+  footer > * { pointer-events: auto; }
+
+  .metrics-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .stage-info {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    max-width: 64%;
+  }
+  .stage-label {
+    font-family: var(--serif);
+    font-size: 14px;
+    font-weight: 500;
+    letter-spacing: 0.1em;
+    color: var(--ink);
+  }
+  .stage-sub {
+    font-size: 11px;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+
+  .cm-readout {
+    text-align: right;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+  }
+  .cm-value {
+    font-family: var(--serif);
+    font-size: 28px;
+    font-weight: 400;
+    line-height: 1;
+    letter-spacing: 0.02em;
+    color: var(--gold);
+    font-variant-numeric: tabular-nums;
+  }
+  .cm-unit {
+    font-family: var(--sans);
+    font-size: 11px;
+    color: var(--muted);
+    margin-left: 3px;
+  }
+  .cm-tag {
+    margin-top: 3px;
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    color: var(--muted);
+    transition: color 0.25s ease;
+  }
+  .cm-tag.milestone { color: var(--gold); }
+
+  /* 0.5px 物理标尺 */
+  .ruler-wrap {
+    position: relative;
+    height: 26px;
+    display: flex;
+    align-items: flex-end;
+    cursor: ew-resize;
+  }
+  .ruler-track {
+    position: relative;
+    width: 100%;
+    height: 14px;
+    border-bottom: 0.5px solid rgba(243, 241, 236, 0.28);
+  }
+  .ruler-fill {
+    position: absolute;
+    left: 0;
+    bottom: -0.5px;
+    height: 1px;
+    width: 0%;
+    background: var(--gold);
+  }
+  .ruler-ticks {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    pointer-events: none;
+  }
+  .tick {
+    width: 0.5px;
+    height: 5px;
+    background: rgba(243, 241, 236, 0.26);
+    position: relative;
+  }
+  .tick.major {
+    height: 10px;
+    background: rgba(243, 241, 236, 0.58);
+  }
+  .tick.major::before {
+    content: attr(data-label);
+    position: absolute;
+    top: -13px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 9px;
+    font-variant-numeric: tabular-nums;
+    color: rgba(243, 241, 236, 0.45);
+    white-space: nowrap;
+  }
+  .ruler-cursor {
+    position: absolute;
+    bottom: -3px;
+    left: 0%;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--gold);
+    transform: translateX(-50%);
+    box-shadow: 0 0 0 4px rgba(201, 164, 97, 0.2);
+  }
+
+  /* 底部轻操作栏 */
+  .bottom-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .action-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  /* 抠像微调抽屉 */
+  #chroma-drawer {
+    position: fixed;
+    right: 16px;
+    bottom: calc(156px + var(--safe-bottom));
+    width: 236px;
+    padding: 14px 16px;
+    border-radius: 14px;
+    background: rgba(11, 18, 21, 0.84);
+    border: 0.5px solid var(--faint);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    z-index: 30;
+    display: none;
+    flex-direction: column;
+    gap: 12px;
+  }
+  #chroma-drawer.visible { display: flex; }
+
+  .slider-row {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .slider-head {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .slider-row input[type="range"] {
+    width: 100%;
+    accent-color: var(--gold);
+    height: 2px;
+    background: rgba(255, 255, 255, 0.18);
+    border-radius: 2px;
+  }
+
+  /* 留念海报预览弹窗 */
+  #poster-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: rgba(6, 10, 12, 0.86);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    padding: 24px;
+  }
+  #poster-modal.visible { display: flex; }
+  #poster-img {
+    max-width: 100%;
+    max-height: 70dvh;
+    border-radius: 10px;
+    border: 0.5px solid var(--faint);
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+  }
+  .modal-actions {
+    display: flex;
+    gap: 10px;
+  }
+
+  /* 轻提示 Toast */
+  #toast {
+    position: fixed;
+    top: calc(114px + var(--safe-top));
+    left: 50%;
+    transform: translateX(-50%) translateY(-8px);
+    z-index: 40;
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: rgba(12, 19, 22, 0.85);
+    border: 0.5px solid var(--faint);
+    color: var(--ink);
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    opacity: 0;
+    pointer-events: none;
+    transition: all 0.28s ease;
+    white-space: nowrap;
+  }
+  #toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <video id="camera-video" autoplay playsinline webkit-playsinline muted></video>
+  <img id="poster-fallback" src="./assets/poster.jpg" alt="稷山板枣">
+  <canvas id="gl-canvas"></canvas>
+
+  <!-- 内置本地拉丝视频 -->
+  <video id="source-video"
+         src="./assets/banzao-pull.mp4"
+         poster="./assets/poster.jpg"
+         preload="auto"
+         muted
+         playsinline
+         webkit-playsinline
+         x5-playsinline
+         x5-video-player-type="h5"
+         crossorigin="anonymous"></video>
+</div>
+
+<header>
+  <div class="brand">
+    <h1>稷山板枣</h1>
+    <span>60CM 实景拉丝 AR</span>
+  </div>
+  <div class="top-actions">
+    <button class="pill-btn icon-btn" id="btn-sound" title="微音效开关" aria-label="微音效">
+      <svg id="icon-sound-off" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M11 5L6 9H2v6h4l5 4V5z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+      <svg id="icon-sound-on" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="display:none"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+    </button>
+    <button class="pill-btn" id="btn-ar">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/></svg>
+      <span id="ar-btn-text">实景 AR</span>
+    </button>
+  </div>
+</header>
+
+<div id="ar-toolbar">
+  <button class="seg-btn active" id="mode-pull">拉丝交互</button>
+  <button class="seg-btn" id="mode-place">空间摆放</button>
+  <button class="seg-btn" id="btn-flip">切换镜头</button>
+  <button class="seg-btn" id="btn-chroma">抠像微调</button>
+</div>
+
+<div id="drag-hint">
+  <span class="hint-arrows">←</span>
+  <span>左右滑动拉开糖丝</span>
+  <span class="hint-arrows">→</span>
+</div>
+
+<div id="chroma-drawer">
+  <div class="slider-row">
+    <div class="slider-head"><span>抠像阈值</span><span id="val-thresh">0.19</span></div>
+    <input type="range" id="range-thresh" min="0.06" max="0.40" step="0.01" value="0.19">
+  </div>
+  <div class="slider-row">
+    <div class="slider-head"><span>边缘羽化</span><span id="val-soft">0.12</span></div>
+    <input type="range" id="range-soft" min="0.02" max="0.30" step="0.01" value="0.12">
+  </div>
+  <div class="slider-row">
+    <div class="slider-head"><span>模型缩放</span><span id="val-scale">1.00×</span></div>
+    <input type="range" id="range-scale" min="0.55" max="1.80" step="0.05" value="1.00">
+  </div>
+</div>
+
+<footer>
+  <div class="metrics-row">
+    <div class="stage-info">
+      <div class="stage-label" id="stage-label">整果静置 · 干制板枣</div>
+      <div class="stage-sub" id="stage-sub">果形扁圆敦厚，表皮深红油润，干枣含糖量逾 74%</div>
+    </div>
+    <div class="cm-readout">
+      <div><span class="cm-value" id="cm-num">0.0</span><span class="cm-unit">cm</span></div>
+      <div class="cm-tag" id="cm-tag">等待掰开</div>
+    </div>
+  </div>
+
+  <div class="ruler-wrap" id="ruler-wrap">
+    <div class="ruler-track">
+      <div class="ruler-fill" id="ruler-fill"></div>
+      <div class="ruler-ticks" id="ruler-ticks"></div>
+      <div class="ruler-cursor" id="ruler-cursor"></div>
+    </div>
+  </div>
+
+  <div class="bottom-actions">
+    <div class="action-group">
+      <button class="pill-btn" id="btn-auto">
+        <span id="auto-text">自动演示</span>
+      </button>
+      <button class="pill-btn" id="btn-reset">重置</button>
+    </div>
+    <button class="pill-btn gold-active" id="btn-snap">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+      <span>定格留念</span>
+    </button>
+  </div>
+</footer>
+
+<div id="poster-modal">
+  <img id="poster-img" alt="留念海报">
+  <div class="modal-actions">
+    <a class="pill-btn active" id="poster-download" download="稷山板枣-实景拉丝.png">保存海报</a>
+    <button class="pill-btn" id="poster-close">关闭</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+(() => {
+  const video = document.getElementById('source-video');
+  const camVideo = document.getElementById('camera-video');
+  const canvas = document.getElementById('gl-canvas');
+  const posterFallback = document.getElementById('poster-fallback');
+  const dragHint = document.getElementById('drag-hint');
+
+  const btnAr = document.getElementById('btn-ar');
+  const arBtnText = document.getElementById('ar-btn-text');
+  const arToolbar = document.getElementById('ar-toolbar');
+  const modePullBtn = document.getElementById('mode-pull');
+  const modePlaceBtn = document.getElementById('mode-place');
+  const btnFlip = document.getElementById('btn-flip');
+  const btnChroma = document.getElementById('btn-chroma');
+  const chromaDrawer = document.getElementById('chroma-drawer');
+
+  const btnSound = document.getElementById('btn-sound');
+  const iconSoundOff = document.getElementById('icon-sound-off');
+  const iconSoundOn = document.getElementById('icon-sound-on');
+  const btnAuto = document.getElementById('btn-auto');
+  const autoText = document.getElementById('auto-text');
+  const btnReset = document.getElementById('btn-reset');
+  const btnSnap = document.getElementById('btn-snap');
+
+  const cmNum = document.getElementById('cm-num');
+  const cmTag = document.getElementById('cm-tag');
+  const stageLabel = document.getElementById('stage-label');
+  const stageSub = document.getElementById('stage-sub');
+  const rulerWrap = document.getElementById('ruler-wrap');
+  const rulerFill = document.getElementById('ruler-fill');
+  const rulerCursor = document.getElementById('ruler-cursor');
+  const rulerTicks = document.getElementById('ruler-ticks');
+
+  const rangeThresh = document.getElementById('range-thresh');
+  const rangeSoft = document.getElementById('range-soft');
+  const rangeScale = document.getElementById('range-scale');
+  const valThresh = document.getElementById('val-thresh');
+  const valSoft = document.getElementById('val-soft');
+  const valScale = document.getElementById('val-scale');
+
+  const posterModal = document.getElementById('poster-modal');
+  const posterImg = document.getElementById('poster-img');
+  const posterDownload = document.getElementById('poster-download');
+  const posterClose = document.getElementById('poster-close');
+  const toastEl = document.getElementById('toast');
+
+  // 生成 0.5px 物理标尺刻度 (0 - 60cm)
+  for (let i = 0; i <= 24; i++) {
+    const tick = document.createElement('div');
+    const isMajor = i % 6 === 0;
+    tick.className = 'tick' + (isMajor ? ' major' : '');
+    if (isMajor) tick.setAttribute('data-label', (i * 2.5) + 'cm');
+    rulerTicks.appendChild(tick);
+  }
+
+  // 状态机
+  const state = {
+    progress: 0,       // 当前平滑进度 0..1
+    target: 0,         // 目标进度 0..1
+    duration: 10.0,
+    videoReady: false,
+    videoUnlocked: false,
+    autoPlay: false,
+    autoDir: 1,
+    arActive: false,
+    facingMode: 'environment',
+    interactMode: 'pull', // 'pull' | 'place'
+    soundOn: false,
+    // 空间摆放参数（AR 模式下可平移/缩放/旋转）
+    offsetX: 0,
+    offsetY: 0,
+    scale: 1.0,
+    rotation: 0,
+    // 陀螺仪视差
+    tiltX: 0,
+    tiltY: 0,
+    // 抠像参数（针对视频实测背景 RGB: 0.075, 0.134, 0.142 标定）
+    threshold: 0.19,
+    softness: 0.12,
+    lastHapticStep: 0,
+    hintDismissed: false
+  };
+
+  const STAGES = [
+    { max: 0.12, title: '整果静置 · 干制板枣', sub: '果形扁圆敦厚，表皮深红油润，干枣含糖量逾 74%', tag: '轻滑开始掰开' },
+    { max: 0.42, title: '初掰显核 · 蜜丝初露', sub: '厚实琥珀果肉自然分离，小核留于一侧，黏稠糖丝初显', tag: '果肉拉丝中' },
+    { max: 0.78, title: '黄金拉丝 · 30 厘米达标', sub: '高糖果胶拉出细密金黄糖丝，柔韧不断，逆光晶莹', tag: '★ 黄金拉丝标准' },
+    { max: 1.01, title: '极限长丝 · 60 厘米延展', sub: '数十根毛细糖丝自然微垂，尽显稷山板枣之绝', tag: '★ 60cm 极限拉丝' }
+  ];
+
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => toastEl.classList.remove('show'), 2200);
+  }
+
+  // Web Audio 有机微音效（无需外部音频文件）
+  let audioCtx = null;
+  function playChime(freq, dur = 0.22, gainVal = 0.05) {
+    if (!state.soundOn) return;
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.12, audioCtx.currentTime + dur);
+      gain.gain.setValueAtTime(0.0001, audioCtx.currentTime);
+      gain.gain.linearRampToValueAtTime(gainVal, audioCtx.currentTime + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + dur);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + dur + 0.02);
+    } catch (_) {}
+  }
+
+  function triggerHaptic(pattern) {
+    if (navigator.vibrate) {
+      try { navigator.vibrate(pattern); } catch (_) {}
+    }
+  }
+
+  // 首次手势解锁移动端视频 seek（iOS Safari & 微信浏览器关键步骤）
+  function unlockVideo() {
+    if (state.videoUnlocked) return;
+    state.videoUnlocked = true;
+    const p = video.play();
+    if (p && typeof p.then === 'function') {
+      p.then(() => {
+        video.pause();
+        video.currentTime = state.progress * state.duration;
+      }).catch(() => {});
+    }
+    // 同时尝试请求 iOS 陀螺仪权限
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      DeviceOrientationEvent.requestPermission().then(res => {
+        if (res === 'granted') bindGyro();
+      }).catch(() => {});
+    }
+  }
+
+  function dismissHint() {
+    if (!state.hintDismissed) {
+      state.hintDismissed = true;
+      dragHint.classList.add('hidden');
+    }
+  }
+
+  // 初始化 WebGL（保留画布用于实景合成与精准暗青灰抠像）
+  const gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: false, preserveDrawingBuffer: true });
+
+  const vsSrc = `
+    attribute vec2 a_pos;
+    attribute vec2 a_uv;
+    varying vec2 v_uv;
+    void main() {
+      gl_Position = vec4(a_pos, 0.0, 1.0);
+      v_uv = a_uv;
+    }
+  `;
+
+  // 专为实拍暗青灰棚拍底 (RGB 0.075, 0.134, 0.142) 调校的保色抠像着色器
+  const fsSrc = `
+    precision mediump float;
+    uniform sampler2D u_tex;
+    uniform float u_arMode;
+    uniform float u_threshold;
+    uniform float u_softness;
+    uniform vec2 u_resolution;
+    uniform vec2 u_vidRes;
+    uniform vec2 u_offset;
+    uniform float u_scale;
+    uniform float u_rotation;
+    varying vec2 v_uv;
+
+    void main() {
+      // 将屏幕坐标映射到视频居中裁切坐标（支持缩放、平移、旋转）
+      vec2 screenPos = (v_uv - 0.5) * u_resolution;
+      screenPos -= u_offset;
+      float c = cos(-u_rotation);
+      float s = sin(-u_rotation);
+      screenPos = mat2(c, -s, s, c) * screenPos;
+      screenPos /= max(u_scale, 0.1);
+
+      float canvasAspect = u_resolution.x / max(u_resolution.y, 1.0);
+      float vidAspect = u_vidRes.x / max(u_vidRes.y, 1.0);
+      vec2 fitSize;
+      if (canvasAspect > vidAspect) {
+        fitSize = vec2(u_resolution.y * vidAspect, u_resolution.y);
+      } else {
+        fitSize = vec2(u_resolution.x, u_resolution.x / vidAspect);
+      }
+
+      vec2 uv = screenPos / fitSize + 0.5;
+      if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+        gl_FragColor = vec4(0.0);
+        return;
+      }
+
+      vec4 col = texture2D(u_tex, uv);
+      if (u_arMode < 0.5) {
+        gl_FragColor = vec4(col.rgb, 1.0);
+        return;
+      }
+
+      // 实测视频四角背景暗青灰 RGB
+      vec3 keyColor = vec3(0.075, 0.134, 0.142);
+      float dist = distance(col.rgb, keyColor);
+
+      // 暖色保护：红枣、金黄糖丝、手部肤色均具有明显 R > B 特征
+      float warmth = max(0.0, col.r - max(col.b, col.g * 0.92));
+      float luma = dot(col.rgb, vec3(0.299, 0.587, 0.114));
+      float effectiveDist = dist + warmth * 0.85 + smoothstep(0.22, 0.55, luma) * 0.18;
+
+      float alpha = smoothstep(u_threshold, u_threshold + u_softness, effectiveDist);
+
+      // 轻度边缘去青溢色（Spill Suppression）
+      float spill = (1.0 - alpha) * 0.55;
+      vec3 cleanRgb = col.rgb;
+      cleanRgb.g = max(cleanRgb.g - spill * 0.06, 0.0);
+      cleanRgb.b = max(cleanRgb.b - spill * 0.08, 0.0);
+
+      gl_FragColor = vec4(cleanRgb, alpha);
+    }
+  `;
+
+  function compileShader(type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    return sh;
+  }
+
+  let prog, tex, locs;
+  if (gl) {
+    prog = gl.createProgram();
+    gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, vsSrc));
+    gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, fsSrc));
+    gl.linkProgram(prog);
+    gl.useProgram(prog);
+
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+      -1, -1, 0, 1,
+       1, -1, 1, 1,
+      -1,  1, 0, 0,
+       1,  1, 1, 0
+    ]), gl.STATIC_DRAW);
+
+    const posLoc = gl.getAttribLocation(prog, 'a_pos');
+    const uvLoc = gl.getAttribLocation(prog, 'a_uv');
+    gl.enableVertexAttribArray(posLoc);
+    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 16, 0);
+    gl.enableVertexAttribArray(uvLoc);
+    gl.vertexAttribPointer(uvLoc, 2, gl.FLOAT, false, 16, 8);
+
+    tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+    locs = {
+      arMode: gl.getUniformLocation(prog, 'u_arMode'),
+      threshold: gl.getUniformLocation(prog, 'u_threshold'),
+      softness: gl.getUniformLocation(prog, 'u_softness'),
+      res: gl.getUniformLocation(prog, 'u_resolution'),
+      vidRes: gl.getUniformLocation(prog, 'u_vidRes'),
+      offset: gl.getUniformLocation(prog, 'u_offset'),
+      scale: gl.getUniformLocation(prog, 'u_scale'),
+      rotation: gl.getUniformLocation(prog, 'u_rotation')
+    };
+  }
+
+  function resizeCanvas() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(window.innerWidth * dpr);
+    canvas.height = Math.floor(window.innerHeight * dpr);
+    if (gl) gl.viewport(0, 0, canvas.width, canvas.height);
+  }
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas();
+
+  // 视频元数据就绪
+  video.addEventListener('loadedmetadata', () => {
+    if (video.duration && isFinite(video.duration)) {
+      state.duration = video.duration;
+    }
+    video.currentTime = 0.01;
+  });
+  video.addEventListener('loadeddata', () => {
+    state.videoReady = true;
+    posterFallback.classList.add('hidden');
+  });
+
+  // 触控与鼠标交互（拉丝 + AR 空间摆放双模式）
+  const pointers = new Map();
+  let lastSingleX = 0, lastSingleY = 0;
+  let lastPinchDist = 0, lastPinchAngle = 0;
+
+  function onPointerDown(e) {
+    unlockVideo();
+    dismissHint();
+    state.autoPlay = false;
+    updateAutoBtn();
+
+    canvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointers.size === 1) {
+      lastSingleX = e.clientX;
+      lastSingleY = e.clientY;
+    } else if (pointers.size === 2) {
+      const [p1, p2] = Array.from(pointers.values());
+      lastPinchDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      lastPinchAngle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+    }
+  }
+
+  function onPointerMove(e) {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointers.size === 2 && state.arActive) {
+      const [p1, p2] = Array.from(pointers.values());
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+      if (lastPinchDist > 0) {
+        const factor = dist / lastPinchDist;
+        state.scale = Math.max(0.55, Math.min(1.80, state.scale * factor));
+        rangeScale.value = state.scale.toFixed(2);
+        valScale.textContent = state.scale.toFixed(2) + '×';
+      }
+      state.rotation += (angle - lastPinchAngle);
+      lastPinchDist = dist;
+      lastPinchAngle = angle;
+      return;
+    }
+
+    if (pointers.size === 1) {
+      const dx = e.clientX - lastSingleX;
+      const dy = e.clientY - lastSingleY;
+      lastSingleX = e.clientX;
+      lastSingleY = e.clientY;
+
+      if (state.arActive && state.interactMode === 'place') {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        state.offsetX += dx * dpr;
+        state.offsetY -= dy * dpr;
+      } else {
+        // 拉丝模式：水平滑动驱动 0..60cm
+        const sensitivity = Math.max(260, window.innerWidth * 0.62);
+        state.target = Math.max(0, Math.min(1, state.target + dx / sensitivity));
+      }
+    }
+  }
+
+  function onPointerUp(e) {
+    pointers.delete(e.pointerId);
+    if (pointers.size === 1) {
+      const [p] = Array.from(pointers.values());
+      lastSingleX = p.x;
+      lastSingleY = p.y;
+    }
+  }
+
+  canvas.addEventListener('pointerdown', onPointerDown);
+  canvas.addEventListener('pointermove', onPointerMove);
+  canvas.addEventListener('pointerup', onPointerUp);
+  canvas.addEventListener('pointercancel', onPointerUp);
+
+  // 桌面端滚轮也可丝滑拉丝
+  window.addEventListener('wheel', (e) => {
+    unlockVideo();
+    dismissHint();
+    state.autoPlay = false;
+    updateAutoBtn();
+    const delta = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * 0.0008;
+    state.target = Math.max(0, Math.min(1, state.target + delta));
+  }, { passive: true });
+
+  // 底部物理标尺直接点击/滑动定位
+  let rulerDragging = false;
+  function scrubRuler(clientX) {
+    const rect = rulerWrap.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    state.target = ratio;
+  }
+  rulerWrap.addEventListener('pointerdown', (e) => {
+    unlockVideo();
+    dismissHint();
+    state.autoPlay = false;
+    updateAutoBtn();
+    rulerDragging = true;
+    rulerWrap.setPointerCapture(e.pointerId);
+    scrubRuler(e.clientX);
+  });
+  rulerWrap.addEventListener('pointermove', (e) => {
+    if (rulerDragging) scrubRuler(e.clientX);
+  });
+  rulerWrap.addEventListener('pointerup', () => { rulerDragging = false; });
+
+  // 陀螺仪空间视差
+  let gyroBound = false;
+  function bindGyro() {
+    if (gyroBound) return;
+    gyroBound = true;
+    window.addEventListener('deviceorientation', (e) => {
+      if (e.gamma == null || e.beta == null) return;
+      state.tiltX = Math.max(-12, Math.min(12, e.gamma * 0.35));
+      state.tiltY = Math.max(-10, Math.min(10, (e.beta - 45) * 0.25));
+    });
+  }
+  if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission !== 'function') {
+    bindGyro();
+  }
+
+  // AR 摄像头管理
+  async function startCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showToast('当前环境不支持摄像头，请使用 HTTPS 打开');
+      return false;
+    }
+    stopCamera();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: state.facingMode },
+          width: { ideal: 1280 },
+          height: { ideal: 720 }
+        },
+        audio: false
+      });
+      camVideo.srcObject = stream;
+      await camVideo.play();
+      camVideo.classList.add('active');
+      camVideo.classList.toggle('mirror', state.facingMode === 'user');
+      return true;
+    } catch (err) {
+      showToast('未能获取摄像头权限，请检查浏览器设置');
+      return false;
+    }
+  }
+
+  function stopCamera() {
+    const stream = camVideo.srcObject;
+    if (stream) {
+      stream.getTracks().forEach(t => t.stop());
+      camVideo.srcObject = null;
+    }
+    camVideo.classList.remove('active');
+  }
+
+  btnAr.addEventListener('click', async () => {
+    unlockVideo();
+    if (!state.arActive) {
+      const ok = await startCamera();
+      if (!ok) return;
+      state.arActive = true;
+      btnAr.classList.add('active');
+      arBtnText.textContent = '退出 AR';
+      arToolbar.classList.add('visible');
+      showToast('已进入实景 AR · 可拖拽拉丝或切换摆放');
+    } else {
+      stopCamera();
+      state.arActive = false;
+      btnAr.classList.remove('active');
+      arBtnText.textContent = '实景 AR';
+      arToolbar.classList.remove('visible');
+      chromaDrawer.classList.remove('visible');
+      state.offsetX = 0;
+      state.offsetY = 0;
+      state.rotation = 0;
+      state.scale = 1.0;
+    }
+  });
+
+  modePullBtn.addEventListener('click', () => {
+    state.interactMode = 'pull';
+    modePullBtn.classList.add('active');
+    modePlaceBtn.classList.remove('active');
+    showToast('拉丝交互：左右滑动拉开糖丝');
+  });
+  modePlaceBtn.addEventListener('click', () => {
+    state.interactMode = 'place';
+    modePlaceBtn.classList.add('active');
+    modePullBtn.classList.remove('active');
+    showToast('空间摆放：单指移动 · 双指缩放旋转');
+  });
+  btnFlip.addEventListener('click', async () => {
+    state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
+    await startCamera();
+  });
+  btnChroma.addEventListener('click', () => {
+    chromaDrawer.classList.toggle('visible');
+  });
+
+  rangeThresh.addEventListener('input', () => {
+    state.threshold = parseFloat(rangeThresh.value);
+    valThresh.textContent = state.threshold.toFixed(2);
+  });
+  rangeSoft.addEventListener('input', () => {
+    state.softness = parseFloat(rangeSoft.value);
+    valSoft.textContent = state.softness.toFixed(2);
+  });
+  rangeScale.addEventListener('input', () => {
+    state.scale = parseFloat(rangeScale.value);
+    valScale.textContent = state.scale.toFixed(2) + '×';
+  });
+
+  // 音效开关
+  btnSound.addEventListener('click', () => {
+    state.soundOn = !state.soundOn;
+    iconSoundOff.style.display = state.soundOn ? 'none' : 'block';
+    iconSoundOn.style.display = state.soundOn ? 'block' : 'none';
+    btnSound.classList.toggle('gold-active', state.soundOn);
+    if (state.soundOn) playChime(528, 0.18, 0.04);
+  });
+
+  // 自动演示
+  function updateAutoBtn() {
+    btnAuto.classList.toggle('active', state.autoPlay);
+    autoText.textContent = state.autoPlay ? '暂停演示' : '自动演示';
+  }
+  btnAuto.addEventListener('click', () => {
+    unlockVideo();
+    dismissHint();
+    state.autoPlay = !state.autoPlay;
+    if (state.autoPlay && state.target >= 0.98) state.autoDir = -1;
+    updateAutoBtn();
+  });
+
+  btnReset.addEventListener('click', () => {
+    state.autoPlay = false;
+    updateAutoBtn();
+    state.target = 0;
+    state.offsetX = 0;
+    state.offsetY = 0;
+    state.rotation = 0;
+    state.scale = 1.0;
+    rangeScale.value = '1.00';
+    valScale.textContent = '1.00×';
+  });
+
+  // 实景留念海报合成
+  btnSnap.addEventListener('click', () => {
+    const out = document.createElement('canvas');
+    const w = canvas.width;
+    const h = canvas.height;
+    out.width = w;
+    out.height = h;
+    const ctx = out.getContext('2d');
+
+    if (state.arActive && camVideo.readyState >= 2) {
+      // 按 object-fit: cover 绘制摄像头底图
+      const cw = camVideo.videoWidth, ch = camVideo.videoHeight;
+      const scale = Math.max(w / cw, h / ch);
+      const dw = cw * scale, dh = ch * scale;
+      ctx.save();
+      if (state.facingMode === 'user') {
+        ctx.translate(w, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(camVideo, (w - dw) / 2, (h - dh) / 2, dw, dh);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = '#0c1316';
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // 叠加 WebGL 板枣层
+    ctx.drawImage(canvas, 0, 0, w, h);
+
+    // 博物志水印底条
+    const pad = Math.round(w * 0.045);
+    const barH = Math.round(h * 0.11);
+    const grad = ctx.createLinearGradient(0, h - barH * 1.4, 0, h);
+    grad.addColorStop(0, 'rgba(8, 13, 15, 0)');
+    grad.addColorStop(1, 'rgba(8, 13, 15, 0.85)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, h - barH * 1.4, w, barH * 1.4);
+
+    ctx.fillStyle = '#f3f1ec';
+    ctx.font = `500 ${Math.round(w * 0.036)}px "Songti SC", Georgia, serif`;
+    ctx.fillText('稷山板枣 · 实景拉丝', pad, h - pad * 1.15);
+
+    ctx.fillStyle = '#c9a461';
+    ctx.font = `400 ${Math.round(w * 0.028)}px -apple-system, sans-serif`;
+    const cmStr = (state.progress * 60).toFixed(1);
+    ctx.fillText(`实测拉丝 ${cmStr} cm`, pad, h - pad * 0.55);
+
+    const url = out.toDataURL('image/png');
+    posterImg.src = url;
+    posterDownload.href = url;
+    posterModal.classList.add('visible');
+  });
+
+  posterClose.addEventListener('click', () => posterModal.classList.remove('visible'));
+
+  // 主渲染循环
+  let lastTs = performance.now();
+  function render(ts) {
+    const dt = Math.min(0.05, (ts - lastTs) / 1000);
+    lastTs = ts;
+
+    if (state.autoPlay) {
+      state.target += state.autoDir * dt * 0.14;
+      if (state.target >= 1) { state.target = 1; state.autoDir = -1; }
+      else if (state.target <= 0) { state.target = 0; state.autoDir = 1; }
+    }
+
+    // 物理阻尼平滑插值
+    state.progress += (state.target - state.progress) * 0.16;
+    if (Math.abs(state.target - state.progress) < 0.0005) state.progress = state.target;
+
+    // 精准驱动视频帧
+    if (video.readyState >= 2 && !video.seeking) {
+      const targetTime = Math.max(0.01, Math.min(state.duration - 0.04, state.progress * state.duration));
+      if (Math.abs(video.currentTime - targetTime) > 0.022) {
+        video.currentTime = targetTime;
+      }
+    }
+
+    // 更新 UI 刻度与里程碑反馈
+    const cm = state.progress * 60;
+    cmNum.textContent = cm.toFixed(1);
+    const pct = (state.progress * 100).toFixed(2) + '%';
+    rulerFill.style.width = pct;
+    rulerCursor.style.left = pct;
+
+    const stage = STAGES.find(s => state.progress <= s.max) || STAGES[STAGES.length - 1];
+    stageLabel.textContent = stage.title;
+    stageSub.textContent = stage.sub;
+    cmTag.textContent = stage.tag;
+    cmTag.classList.toggle('milestone', cm >= 30);
+
+    // 每 5cm 触觉与微音效反馈
+    const step = Math.floor(cm / 5);
+    if (step !== state.lastHapticStep) {
+      state.lastHapticStep = step;
+      if (cm >= 29.5 && cm <= 31.5) {
+        triggerHaptic([16, 40, 22]);
+        playChime(587.3, 0.25, 0.05);
+      } else if (cm >= 59.0) {
+        triggerHaptic([20, 45, 30]);
+        playChime(784.0, 0.32, 0.06);
+      } else {
+        triggerHaptic(8);
+        playChime(320 + step * 18, 0.09, 0.02);
+      }
+    }
+
+    // WebGL 绘制
+    if (gl && video.readyState >= 2) {
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      gl.uniform1f(locs.arMode, state.arActive ? 1.0 : 0.0);
+      gl.uniform1f(locs.threshold, state.threshold);
+      gl.uniform1f(locs.softness, state.softness);
+      gl.uniform2f(locs.res, canvas.width, canvas.height);
+      gl.uniform2f(locs.vidRes, video.videoWidth || 1280, video.videoHeight || 720);
+      gl.uniform2f(locs.offset, state.offsetX + state.tiltX * dpr * 1.4, state.offsetY + state.tiltY * dpr * 1.4);
+      gl.uniform1f(locs.scale, state.scale);
+      gl.uniform1f(locs.rotation, state.rotation);
+
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+
+    requestAnimationFrame(render);
+  }
+  requestAnimationFrame(render);
+
+  // 支持 URL 参数 ?mode=ar 直接唤醒实景模式
+  if (new URLSearchParams(location.search).get('mode') === 'ar') {
+    setTimeout(() => btnAr.click(), 300);
+  }
+})();
+</script>
+</body>
+</html>
